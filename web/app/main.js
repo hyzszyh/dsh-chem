@@ -469,21 +469,43 @@ async function cleanLayout() {
   }
 }
 
+// 侧栏 iframe 的地址可能带 ?session=，带了桥就知道该投给哪个会话；没有也不影响
+// 落盘，桥会退让到「唯一 live agent」。
+function sessionHint() {
+  try { return String(new URLSearchParams(location.search).get('session') || '') } catch (error) { return '' }
+}
+
+// 投递失败的原因要说人话：面板上只有一行 toast，没有地方展开堆栈。
+function deliveryReason(delivery) {
+  const reason = String((delivery && delivery.reason) || 'unknown')
+  if (reason === 'no-agent-service') return '宿主没有暴露会话服务'
+  if (reason === 'no-live-agent') return '当前没有打开的会话'
+  if (reason === 'ambiguous') return '同时开着 ' + (Number(delivery.total) || 0) + ' 个会话，不知道该发给哪个'
+  if (reason === 'inject-failed') return String((delivery && delivery.message) || '宿主拒绝了这次同步')
+  return reason
+}
+
 async function send() {
   if (M.isEmpty(S.doc)) { UI.toast('画布是空的，先放一个结构进来', 'warn'); return }
   try {
     await flushSave()
     const parts = M.fragments(S.doc)
-    const envelope = await api.handoff(S.doc, S.rev, S.labels, '')
+    const envelope = await api.handoff(S.doc, S.rev, S.labels, '', sessionHint())
     if (!envelope || !envelope.ok) {
       UI.banner('发送失败：' + reasonOf(envelope))
       return
     }
     const total = parts.length
-    UI.toast('已发送 ' + total + ' 个结构到对话 —— agent 现在能读到它们。', 'ok', {
-      label: '复制 SMILES',
-      onClick: () => { void copy('smiles') },
-    })
+    const delivery = envelope.delivery || {}
+    const copyAction = { label: '复制 SMILES', onClick: () => { void copy('smiles') } }
+    if (delivery.delivered) {
+      // inject 语义：内容进上下文，但不唤醒 agent。文案不能说「正在回复」，
+      // 也不能说「agent 现在能读到」——读到的时机是下一次有人说话。
+      UI.toast('已同步 ' + total + ' 个结构到对话上下文，下次提问时会带上', 'ok', copyAction)
+      return
+    }
+    // 没送达就不许说「已发送」—— 这个按钮以前正是这样骗人的。
+    UI.toast('画布已保存，但没有同步进对话：' + deliveryReason(delivery), 'warn', copyAction)
   } catch (error) {
     UI.banner(error instanceof BridgeError ? error.message : String(error && error.message || error))
   }

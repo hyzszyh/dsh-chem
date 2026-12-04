@@ -313,3 +313,11 @@ JsonSchemaError: unsupported JSON schema: parameters.type must be a value schema
 附带确认：画布头部与读数条信息一致（`C12H12 / MW 156.228 / XDLDASNSMGOEMX-UHFFFAOYSA-N` 与 `范围 整张画布 · 分子式 C12H12 · MW 156.23 · logP 3.37 · TPSA 0.0 · HBD/HBA 0/0 · 环/qed 2 / 0.55 · Fsp3 0% · 电荷 0`）。
 
 **至此本轮改版的 P0/P1/P2 全部项均已真机验证。**
+
+## 2026-12-04 · 注入消息补 role
+- 位置：`lib/sidebar-bridge.js` `deliver()` 里的 `picked.agent.inject({...})`（原 396 行）。
+- 改动：注入体加 `role: 'user'`，并加注释说明成因。
+- 原因：DSH 运行时不校验 agent.inject 的消息形状，原样写进 `user/message` 事件；读历史时加载器按
+  `MESSAGE_ROLE_BY_TYPE` 要求 `data.role === 'user'`，缺字段即判该会话 corrupt、整条历史打不开。
+  2026-12-04 实测：本机 session-2881752b 因 4 条缺 role 的画布快照事件（seq 6732/6807/6903/6939）
+  历史加载失败，已按同规则修复。新增注入消息前先确认 role 字段。

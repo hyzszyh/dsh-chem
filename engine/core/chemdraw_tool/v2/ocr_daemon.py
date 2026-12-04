@@ -129,8 +129,14 @@ def main() -> int:
         except Exception:
             pass  # the health probe still works; only discovery gets slower
     # One line on stdout so the parent knows the real port and that the model is up.
-    print(json.dumps({"ok": True, "port": server.server_address[1],
-                      "engine": args.engine, "pid": os.getpid()}), flush=True)
+    # Started through pythonw there is no console; if the launcher forgot to redirect
+    # stdout this print would be an AttributeError on None and kill the daemon before
+    # it ever served -- losing the ready line must not lose the reader.
+    try:
+        print(json.dumps({"ok": True, "port": server.server_address[1],
+                          "engine": args.engine, "pid": os.getpid()}), flush=True)
+    except Exception:
+        pass
     try:
         server.serve_forever()
     except KeyboardInterrupt:

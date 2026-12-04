@@ -99,9 +99,11 @@ export const api = {
   }),
   canvasHistory: () => request('/canvas/history'),
   canvasRollback: (rev) => request('/canvas/rollback', { method: 'POST', body: { rev } }),
-  handoff: (doc, rev, labels, note) => request('/handoff', {
+  // session 只在侧栏 iframe 的地址带了 ?session= 时才非空；桥拿它决定投给哪个
+  // 会话，拿不到就退让到「唯一 live agent」。不带这个字段不影响落盘。
+  handoff: (doc, rev, labels, note, session) => request('/handoff', {
     method: 'POST',
-    body: { doc, rev, labels: labels || [], note: note || '' },
+    body: { doc, rev, labels: labels || [], note: note || '', session: session || '' },
   }),
 
   artifacts: (limit = 12) => request('/artifacts?limit=' + limit, { timeoutMs: 10000 }),

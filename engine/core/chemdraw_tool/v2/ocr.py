@@ -58,6 +58,45 @@ def _timeout() -> int:
         return 600
 
 
+# --------------------------------------------------------------- 无窗口启动
+#
+# DSH 宿主是 Electron GUI 进程，本身没有控制台。这里起常驻 reader 原来用的是
+#   DETACHED_PROCESS(0x8) | CREATE_NEW_PROCESS_GROUP(0x200)
+# 而 DETACHED_PROCESS 的语义正是「不继承父控制台」——python.exe 是 console
+# subsystem 程序，Windows 必须给它配一个控制台，于是新建了一个**可见**的控制台
+# 窗口。DSH 每次启动都会 ocr-warm，依次拉起 decimer 与 molscribe，就弹出两个
+# 黑框（Windows 11 默认终端接管后，标题是 venv 里 python.exe 的完整路径）。
+#
+# 真正不产生窗口的做法是别给它控制台：venv 里的 pythonw.exe 是 GUI subsystem，
+# 天生没有控制台；stdout 已重定向进日志文件，print 照样写得进去。只有 pythonw
+# 缺失时才退回 python.exe，并用 CREATE_NO_WINDOW + SW_HIDE 把它藏起来。
+def _windowless(python: str) -> str:
+    """同一个 venv 里的 pythonw.exe（GUI subsystem，永不创建控制台）。"""
+    if os.name != "nt" or not python:
+        return python
+    folder, name = os.path.split(python)
+    if name.lower() not in ("python.exe", "python3.exe"):
+        return python
+    candidate = os.path.join(folder, "pythonw.exe")
+    return candidate if os.path.exists(candidate) else python
+
+
+def _quiet() -> dict:
+    """subprocess 的关键字参数，保证子进程不会新建可见控制台。
+
+    CREATE_NO_WINDOW 是文档给的旗标；STARTF_USESHOWWINDOW/SW_HIDE 是兜底——受限
+    令牌下 CREATE_NO_WINDOW 会让子进程以 STATUS_DLL_INIT_FAILED (0xC0000142) 死掉，
+    而 SW_HIDE 没有这个副作用。两者同时给是安全的：旗标优先，startupinfo 被忽略。
+    DETACHED_PROCESS 绝不能出现在这里，它正是弹窗的根因。
+    """
+    if os.name != "nt":
+        return {}
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = subprocess.SW_HIDE
+    return {"creationflags": 0x08000000 | 0x00000200, "startupinfo": info}
+
+
 # Each spec answers two questions: can this engine run here, and if not, why.
 # The "why" travels back to the caller -- an agent that is told "DECIMER: no
 # interpreter at <path>" can act, one that is told "DECIMER: False" cannot.
@@ -138,7 +177,7 @@ def _importable(python: str, module: str, fresh: bool) -> tuple:
         return bool(row.get("ok")), row.get("detail", "")
     argv = [python, "-c", "import %s" % module]
     try:
-        done = subprocess.run(argv, capture_output=True, timeout=240)
+        done = subprocess.run(argv, capture_output=True, timeout=240, **_quiet())
         ok = done.returncode == 0
         detail = "" if ok else (done.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
         detail = detail[0][:160] if detail else ""
@@ -174,7 +213,7 @@ def _molscribe_capable(python: str, fresh: bool) -> tuple:
         return bool(row.get("ok")), row.get("detail", "")
     try:
         done = subprocess.run([python, "-c", MOLSCRIBE_CAPABILITY],
-                              capture_output=True, timeout=240)
+                              capture_output=True, timeout=240, **_quiet())
         text = (done.stdout or b"").decode("utf-8", "replace").strip()
         ok = text.endswith("capable")
         detail = "" if ok else (text or (done.stderr or b"").decode(
@@ -269,7 +308,7 @@ def _run_json(argv, cwd="", env=None) -> dict:
     # (seen as a 240 s bridge timeout with no error).
     completed = subprocess.run(argv, cwd=cwd or None, env=merged,
                                capture_output=True, timeout=_timeout(),
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL, **_quiet())
     text = (completed.stdout or b"").decode("utf-8", "replace").strip()
     line = text.splitlines()[-1] if text else ""
     if not line:
@@ -318,7 +357,7 @@ def _run_molvec(path: str, spec: dict) -> list:
     completed = subprocess.run([spec["java"], "-jar", spec["jar"],
                                 "-f", local, "-o", out],
                                capture_output=True, timeout=_timeout(),
-                               stdin=subprocess.DEVNULL)
+                               stdin=subprocess.DEVNULL, **_quiet())
     if not os.path.exists(out):
         error = (completed.stderr or b"").decode("utf-8", "replace").strip()
         raise RuntimeError(error[-300:] or "molvec wrote no molfile")
@@ -401,19 +440,18 @@ def start_daemon(name: str, spec: dict = None, wait: float = 0) -> dict:
         return {"ok": True, "already": True, **health}
     state_path = _daemon_state_path(name)
     port = DAEMON_PORTS.get(name, 37390)
-    argv = [python, DAEMON, "--engine", name, "--port", str(port),
+    # pythonw 是 GUI subsystem：连控制台都没有，谈不上"新建可见窗口"。
+    # 这里绝不能再传 DETACHED_PROCESS —— 那正是每次 DSH 启动弹两个黑框的根因。
+    runner = _windowless(python)
+    argv = [runner, DAEMON, "--engine", name, "--port", str(port),
             "--state", state_path]
     if spec.get("model"):
         argv += ["--model", spec["model"]]
-    creation = 0
-    if os.name == "nt":
-        creation = 0x00000008 | 0x00000200  # DETACHED_PROCESS | NEW_PROCESS_GROUP
     log_path = os.path.join(_engine_root(), ".daemon-%s.log" % name)
     try:
         log = open(log_path, "ab")
         subprocess.Popen(argv, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
-                         creationflags=creation, close_fds=True,
-                         cwd=os.path.dirname(python))
+                         close_fds=True, cwd=os.path.dirname(python), **_quiet())
     except Exception as exc:
         return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
     deadline = time.time() + max(0.0, wait)
