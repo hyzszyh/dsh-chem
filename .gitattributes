@@ -1,0 +1,15 @@
+# 行尾统一：源码与文档用 LF，Windows 脚本用 CRLF，二进制不处理。
+# 不加这份文件的话，Windows 上的 core.autocrlf 会让同一份文件在不同机器上
+# 来回变成 CRLF/LF，每次 checkout 都产生无意义的整文件 diff。
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>化学面板</title>
+<link rel="stylesheet" href="/web/app.css?v=1">
+</head>
+<body>
+<div class="app" id="app" data-ready="0">
+
+  <header class="appbar">
+    <div class="ab-title">
+      <span class="ab-name" id="ab-name">空画布</span>
+      <span class="ab-sub" id="ab-sub">还没放结构</span>
+    </div>
+    <div class="ab-right">
+      <button class="btn btn-primary" id="send" data-icon="send" title="把当前画布投递给对话里的 agent（Ctrl+Enter）"><span>发送到对话</span></button>
+      <button class="btn btn-icon" id="menu" data-icon="more" title="更多：历史、产物、能量计算、帮助"></button>
+    </div>
+  </header>
+
+  <div class="stage">
+    <div class="canvas-wrap" id="canvas-wrap">
+      <svg class="canvas" id="canvas" xmlns="http://www.w3.org/2000/svg" tabindex="0" aria-label="结构画布"></svg>
+
+      <div class="hud hud-tr">
+        <button class="hud-btn" id="clean" data-icon="clean" title="用 RDKit 重新排布（Ctrl+L）"><span>整理</span></button>
+      </div>
+      <div class="hud hud-br">
+        <button class="hud-btn" id="undo" data-icon="undo" title="撤销（Ctrl+Z）"></button>
+        <button class="hud-btn" id="redo" data-icon="redo" title="重做（Ctrl+Shift+Z）"></button>
+        <button class="hud-btn" id="hist" data-icon="history" title="编辑历史：快进快退（Ctrl+H）"></button>
+        <span class="hud-div"></span>
+        <button class="hud-btn" data-zoom="out" title="缩小（-）">−</button>
+        <span class="hud-zoom" id="zoom">100%</span>
+        <button class="hud-btn" data-zoom="in" title="放大（+）">＋</button>
+        <button class="hud-btn" data-zoom="fit" title="适应窗口（0）">⤢</button>
+      </div>
+
+      <div class="empty" id="empty">
+        <div class="empty-ico" data-icon="flask"></div>
+        <h2>画一个分子，或把结构贴进来</h2>
+        <p>SMILES、中文名、InChI、molfile 都认；也可以把图片直接拖进来识别。</p>
+        <div class="empty-actions">
+          <button class="btn btn-primary" data-act="paste">粘贴 / 输入结构</button>
+          <button class="btn" data-act="file">打开文件</button>
+          <button class="btn" data-act="image">识别图片</button>
+        </div>
+        <div class="empty-examples" id="empty-examples"></div>
+      </div>
+
+      <div class="busy" id="busy" hidden><span class="spin"></span><span id="busy-label">引擎正在算…</span></div>
+      <div class="banner" id="banner" hidden>
+        <span class="banner-dot"></span>
+        <span class="banner-text" id="banner-text"></span>
+        <button class="banner-x" id="banner-x" title="关掉">✕</button>
+      </div>
+    </div>
+    <aside class="inspector" id="inspector" aria-label="结构信息"></aside>
+  </div>
+
+  <nav class="tools" id="tools" aria-label="绘图工具">
+    <div class="tool-options" id="tool-options" hidden></div>
+  </nav>
+  <nav class="actions" id="actions" aria-label="主要操作"></nav>
+</div>
+
+<div id="sheet-root"></div>
+<div id="pop-root"></div>
+<div id="toast-root"></div>
+<input type="file" id="file-input" hidden
+       accept=".mol,.sdf,.cdxml,.smi,.smiles,.txt,.inchi,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.json">
+<script>
+// 启动自检：模块一旦挂掉（路径 404、导出名写错、语法错），这里把原因摊在画布上，
+// 而不是留一个"看起来正常但点不动"的空壳。只在没启动时触发，正常路径零开销。
+(function () {
+  var errors = []
+  window.addEventListener('error', function (event) {
+    var target = event.target
+    var text = event.message
+      || ('资源加载失败: ' + ((target && (target.src || target.href)) || '未知'))
+    errors.push(text)
+  }, true)
+  window.addEventListener('unhandledrejection', function (event) {
+    var reason = event && event.reason
+    errors.push('Promise 拒绝: ' + ((reason && (reason.message || reason)) || '未知'))
+  })
+  window.setTimeout(function () {
+    var app = document.getElementById('app')
+    if (app && app.dataset.ready === '1') return
+    var banner = document.getElementById('banner')
+    var text = document.getElementById('banner-text')
+    if (!banner || !text) return
+    text.textContent = '面板没有启动：' + (errors.length ? errors.join(' ／ ') : '模块没加载（看 /web/ 路径与控制台）')
+    banner.hidden = false
+  }, 1800)
+})()
+</script>
+<script type="module" src="/web/app/main.js?v=1"></script>
+</body>
+</html>
