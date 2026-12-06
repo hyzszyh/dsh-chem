@@ -321,3 +321,49 @@ JsonSchemaError: unsupported JSON schema: parameters.type must be a value schema
   `MESSAGE_ROLE_BY_TYPE` 要求 `data.role === 'user'`，缺字段即判该会话 corrupt、整条历史打不开。
   2026-12-04 实测：本机 session-2881752b 因 4 条缺 role 的画布快照事件（seq 6732/6807/6903/6939）
   历史加载失败，已按同规则修复。新增注入消息前先确认 role 字段。
+
+## 2026-12-06 · 16 个工具改成按需可见（省 ~3.2k token/请求）
+
+**先量成本**：工具面 124 个工具 / 98,402 字符（≈28.7k token；估法 ASCII 3.7 字符/token、
+中文 1.6）。`chem_*` 16 个占 9,667 字符（≈3.4k token，9.8%），拆开是参数 6,481、描述
+2,354、名字外壳 832 —— 所以“把描述写短”最多省 700 token，不值得做；要么不出现，要么合并参数。
+
+**改法**：`ctx.tools.register(defineTool(...), { when })` 每个模型 step 求值一次，false 时
+整段 schema 不进请求（不是调用被拒）。16 个工具按会话 id 挂闸门，常驻一个 `chem_tools`
+（342 字符）：`action="enable"` 记下会话 id，下一个 step 起 16 个工具出现；`action="list"`
+只看目录、不改变可见性。闸门在 `lib/tools-gate.js`（纯模块，不 import 宿主包，可脱离 DSH 测）。
+
+**三条约束**（改之前先读 tools-gate.js 顶部注释）：只开不关 —— 工具面是请求前缀，关回去会让
+KV cache 从第一个变动的 schema 起失效，重算整段比省下的贵；拿不到会话 id 就放行 —— 宁可多花
+token，不能让工具凭空消失；enable 记不住会话时用 latched 兜底 —— 否则闸门永远打不开。
+
+**实测**：`plugin_manager set_plugin include:dsh-chem false→true` 重挂（HMR 不重载宿主插件，
+桥启动日志停在改之前，必须重挂）后：本会话 `chem_tools(action="list")` 返回 `enabled:false`；
+`enable` 之后下一个 step `chem_props CCO` 正常返回 C2H6O / 46.069。工具面 98,402 → 89,077
+字符（−9,325 / −11%），按同一估法约省 3.2k token/请求。单元测试 8 项全过（闸门 7 项 + 模块可导入）。
+
+**没做**：没动 16 个工具的 schema 本身（参数占 67%，合并成路由工具是另一件事，收益约 1.5k）；
+没关 `mcp__wincu__*`（26 个工具 24,904 字符，是化学的 2.5 倍，零代码可关）。
+
+**回退**：环境变量 `DSH_CHEM_TOOLS=always` 退回“全部常驻”；或 git revert 这一笔。
+
+**重载须知（2026-12-06 实测，下一个人别踩）**：宿主插件没有 HMR。
+`plugin_manager set_plugin enabled=false→true` 只重跑 `apply()`，**不重新 import 模块**
+（ESM 按 URL 缓存），而且上一代 `ctx.tools.register` 的注册没有随停用释放。实测重挂后工具面
+是 125 个（124 + `chem_tools`）：新注册的 16 个确实被 `when` 隐藏了，但上一代那份无闸门的
+注册还在，于是它们仍然可见、也仍然可调 —— 表面上像“闸门没生效”，实际是旧注册泄漏。
+**改 `lib/*.js` 必须重启 DSH 才真正生效**；停用/启用只能证明“加载不报错、健康检查通过”。
+重启后应看到工具面 124 → 109（16 个隐藏、加回 1 个 `chem_tools`）。
+
+**2026-12-06 追加（真机未通过）**：重挂后 `chem_tools` 报 `enabled:false`，但工具面仍是 125 个
+（124 + `chem_tools`），16 个化学工具照旧可见、也照旧可调 —— 同一套 `gate.enabled()`，在
+`chem_tools` 的 execute 里是 false，在 `when` 里是 true。差别只在入参：execute 走
+`agent.session.id` / `agents.currentInitiator()`，`when` 的上下文里拿不到会话，于是走了
+「拿不到会话就放行」的兜底。
+
+已做的补救：两条路径统一成一个 `agentOf()`（会话对象 → `sessionId` → `agents.currentInitiator()`），
+并让 `chem_tools(action="list")` 多吐一个 `lastWhen`（`when` 最近一次看到的会话与判定），
+重启后一眼能分清是「没会话标识」还是「会话对但没开闸」。
+
+另外排除了一个错误假设：停用插件后 registry 掉到 108 个、零个 chem 名字，说明注册释放是干净的，
+不是旧实例泄漏。**这一版在重启前不算验证通过。**

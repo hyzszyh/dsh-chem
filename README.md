@@ -63,7 +63,7 @@ python -m venv %LOCALAPPDATA%\dsh-chem\runtime
 
 ![所有功能](docs/images/panel-all.png)
 
-## 16 个工具
+## 16 个工具（默认不注入，按需开启）
 
 | 工具 | 做什么 |
 |---|---|
@@ -88,6 +88,16 @@ python -m venv %LOCALAPPDATA%\dsh-chem\runtime
 `%LOCALAPPDATA%\dsh-chem\editor\canvas.json`，只有 SMILES ↔ 2D 坐标这一步问引擎。
 工具参数到引擎入口的归一（`op`/`kind`/`data` → `action`/`smiles`/`path`）集中在
 `engine/core/chem/contract.py`，认不出的取值直接报错，不落到默认值。
+
+**按需注入**：这 16 个工具的 schema 序列化后 9,667 字符（约 3.4k token）。不碰化学的会话
+不该每轮都付这笔钱，所以只有 `chem_tools`（342 字符）常驻：
+
+- `chem_tools(action="enable")` —— 打开本会话的 16 个工具，下一个模型 step 出现，
+  本会话不再关闭；
+- `chem_tools(action="list")` —— 只看目录，不改变可见性。
+
+闸门按会话 id 判定，实现在 `lib/tools-gate.js`；设环境变量 `DSH_CHEM_TOOLS=always`
+可退回「全部常驻」的旧行为。为什么只开不关：见 `PATCH.md` 2026-12-06 条。
 
 ## 目录
 

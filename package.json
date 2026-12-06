@@ -1,6 +1,6 @@
 {
   "name": "dsh-chem",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "DSH 化学插件：16 个本机 RDKit 工具 + 右栏化学面板（画结构、读名字/截图、看性质、出投稿图、把结构一键送进对话）。全程离线，独立 venv。",
   "type": "module",
   "main": "lib/index.js",
