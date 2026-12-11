@@ -381,3 +381,17 @@ token，不能让工具凭空消失；enable 记不住会话时用 latched 兜�
 
 **验证**：8 项单测全过（乙烷 / 丙烷 / C–O / C=C / 带电碳 / 显式氢 / 环内键 / 多键一次删）；
 `node --check` 三个文件通过。静态资源带 `cache-control: no-store`，刷新面板即生效。
+
+## 2026-12-11 · 选元素的提示气泡不再压住元素条
+
+**现象**：点元素条上的 S，弹出的「元素工具：点原子改成 S」正好盖在元素条上，后面的 N / F /
+Cl / Br / I 全被挡住（用户附图）。
+
+**根因**：toast 是 `position: fixed; bottom: 128px` 的固定底距，而元素条（`#tool-options`）
+浮在工具条上方、占 116–156px 那一段 —— 两者本来就重叠，只是平时没东西提醒你去看。
+
+**改法**：`setToolOptions()` 把条的高度写进 `--options-h`（条收起时归零），`#toast-root` 的
+`bottom` 改成 `calc(128px + var(--options-h, 0px))`。条在就抬上去，条不在就回原位。
+
+**验证**：381px 复现页里点元素 → 点 S，量到 toast 353–387、元素条 411–450，`overlap:false`，
+`--options-h: 45px`。改前 toast 底边在 457，与条重叠。

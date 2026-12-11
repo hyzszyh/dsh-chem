@@ -232,6 +232,14 @@ export function createUI(app) {
       }
       box.appendChild(scroll)
     }
+
+    // 元素条 / 环条浮在工具条上方，而 toast 的底距是固定的，正好压在它们身上
+    // （2026-12-11 反馈：选元素后「元素工具：点原子改成 S」盖住了元素条本身）。
+    // 把条的高度写进 --options-h，让 #toast-root 的 bottom 跟着抬。
+    document.documentElement.style.setProperty(
+      '--options-h',
+      box.hidden ? '0px' : (box.offsetHeight + 6) + 'px',
+    )
   }
 
   // 元素小格：符号着色，当前元素那一格描边高亮。
