@@ -1,7 +1,7 @@
 {
   "name": "dsh-chem",
   "version": "0.3.1",
-  "description": "DSH 化学绘图与计算插件：16 个本机 RDKit 工具、右侧绘图面板和独立 Python 环境。支持结构绘制、名称与图片解析、性质计算及文件导出。",
+  "description": "DSH 化学绘图插件：在侧栏手绘有机分子或导入 RDKit SMILES，直接把明确结构发送给 AI 对话；另含 16 个 RDKit 计算工具，支持性质、配平、投稿图和结构批改。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -40,7 +40,7 @@
     "LICENSE",
     "docs"
   ],
-  "keywords": ["dsh-plugin", "chemistry", "rdkit", "chemdraw", "structure-drawing", "molfile"],
+  "keywords": ["dsh-plugin", "chemistry", "organic-chemistry", "rdkit", "smiles", "chemical-education", "ai-chemistry", "chemdraw", "structure-drawing", "molfile"],
   "repository": { "type": "git", "url": "git+https://github.com/hyzszyh/dsh-chem.git" },
   "homepage": "https://github.com/hyzszyh/dsh-chem#readme",
   "bugs": { "url": "https://github.com/hyzszyh/dsh-chem/issues" },
