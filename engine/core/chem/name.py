@@ -1,17 +1,22 @@
-"""chem_name: 结构 ⇄ 名称。
+"""chem_name：结构 ⇄ 名称。
 
-四条独立的证据链，各自能单独失败，也不互相顶替：
+三层分开写，互不越界：
 
-  en     结构 → 英文 IUPAC 名          openclatura，规则生成，不用模型
-  zh     结构 → 中文系统名              本机渲染器，按中国化学会构词规则
-  read   名称 → 结构                    OPSIN，写错就解析不出来
-  why    结构 → 逐段解释                母体/编号/取代基 + Blue Book 条款号
-  check  名字与结构是否互相对应          OPSIN 回读 + InChIKey 逐位全等
-  rule   本机规则词表查询              OPSIN 的规则 XML
+  nomen_skeleton.py  结构分析（感知 + 选择）：分子 → 中性骨架。没有词，只有语义键。
+  nomen_en.py        英文装配：骨架 → 英文 IUPAC 名。自带英文词表与英文构词规则。
+  nomen_zh.py        中文装配：骨架 → 中文系统名。自带中文词表与 2017 构词规则。
 
-写出去的每个名字都带回读状态（verified / mismatch / unparsable /
-opsin-unavailable）。没有回读通过的名字不标成正确——这是本工具与"让模型自己
-拼一个名字"的唯一区别：名字可以被机器复核，模型的记忆不能被复核。
+本文件是工具门面：动作分发、OPSIN 回读校验、规则词表检索、Blue Book 索引。
+
+  en     结构 → 英文名（自己装配；超出覆盖时用引擎成品名兜底并标注来源）
+  zh     结构 → 中文名（中国化学会 2017）
+  read   名称 → 结构（OPSIN）
+  why    结构 → 逐段解释（母体/编号/取代基 + Blue Book 条款号）
+  check  名字与结构是否互相对应（InChIKey 全等）
+  rule   本机 48 个 OPSIN 规则 XML 的检索
+
+写出去的名字一律带回读状态：verified / mismatch / unparsable / opsin-unavailable。
+没有回读通过的名字不标成正确。
 """
 from __future__ import annotations
 
@@ -20,9 +25,9 @@ import tempfile
 from pathlib import Path
 
 from . import mol as molmod
+from . import nomen_en, nomen_skeleton, nomen_zh
 
-# Blue Book（2013）章节号 → 管什么。只列命名判断真正会用到的段落；
-# 编号与主题对应关系取自规则实现里实际引用到的条款（见 docs/NOMENCLATURE.md）。
+# Blue Book（2013）章节号 → 管什么。只列命名判断真正会用到的段落。
 BLUE_BOOK = {
     "P-10": "通用规则：构词、标点、大小写、位号与字母序",
     "P-14.2": "位号：写法与省略条件",
@@ -49,41 +54,7 @@ BLUE_BOOK = {
 }
 
 
-# ---------------------------------------------------------------- 引擎
-
-def _openclatura():
-    import openclatura  # noqa: F401  延迟导入：不碰命名的会话不付这份启动时间
-
-    return openclatura
-
-
-def _name_with_parts(smiles: str):
-    """出英文名，同时把 openclatura 组装用的结构化字段抓出来。
-
-    openclatura 没有公开"给我 AssemblyParts"的入口（它在 namer 内部现算现拼），
-    所以在 assemble_name_raw 外面套一层把参数留下。这是内部接口，随版本可能变，
-    抓不到就只给英文名——中文渲染会明确报"没有结构化字段"，不猜。
-    """
-    oc = _openclatura()
-    try:
-        import openclatura.namer as namer
-    except Exception:  # noqa: BLE001
-        return oc.name_smiles(smiles), None
-
-    captured = []
-    original = namer.assemble_name_raw
-
-    def spy(parts):
-        captured.append(parts)
-        return original(parts)
-
-    namer.assemble_name_raw = spy
-    try:
-        name = oc.name_smiles(smiles)
-    finally:
-        namer.assemble_name_raw = original
-    return name, (captured[-1] if captured else None)
-
+# ---------------------------------------------------------------- OPSIN 回读
 
 def _opsin_jar() -> str | None:
     """OPSIN jar 的优先级：环境变量 → 插件自带 → py2opsin 随包的那一份。"""
@@ -94,7 +65,7 @@ def _opsin_jar() -> str | None:
     if local.is_file():
         return str(local)
     try:
-        import py2opsin as pkg  # 只借它定位 jar，不用它的 run（见 _read_names 注释）
+        import py2opsin as pkg  # 只借它定位 jar，不用它的调用路径
 
         base = Path(pkg.__file__).resolve().parent
     except Exception:  # noqa: BLE001
@@ -117,6 +88,9 @@ def _read_names(names: list[str]) -> tuple[list[str], str | None]:
     直接起 java 调 OPSIN 的 jar，不经 py2opsin 的 Python 包装：那个包装在
     stdout 被重定向时（引擎就是这么跑的）会用 sys.stdout.encoding=None 去
     decode，抛 TypeError 再把它当字符串拼进警告，异常本身反而丢了。
+
+    文件模式下**每个输入恰好占一行，解析失败是空行**——空行不能过滤，否则
+    后面所有结果整体错位一位。
     """
     if not names:
         return [], None
@@ -145,8 +119,6 @@ def _read_names(names: list[str]) -> tuple[list[str], str | None]:
             os.rmdir(tmpdir)
         except OSError:
             pass
-    # 文件模式下**每个输入恰好占一行**，解析不出来就是空行——空行不能过滤掉，
-    # 否则后面所有结果整体错位一位（实测会张冠李戴到别的分子上）。
     raw = (proc.stdout or "").splitlines()
     if len(raw) > len(names) and not raw[-1].strip():
         raw = raw[:len(names)]
@@ -178,27 +150,12 @@ def _judge(text: str, key_in: str, error: str | None) -> dict:
             "inchikey_in": key_in, "inchikey_back": key_out}
 
 
-def _nispo_name(smiles: str) -> str | None:
-    """第二意见：NISPO 是纯 RDKit 的规则实现，不需要 Java，当独立票用。"""
-    try:
-        import nispo
-    except Exception:  # noqa: BLE001 - 没装就少一票，不影响主链
-        return None
-    try:
-        out = nispo.smiles_to_iupac(smiles)
-    except Exception:  # noqa: BLE001
-        return None
-    text = str(out or "").strip()
-    return text or None
-
-
 # ---------------------------------------------------------------- 解释
 
-def _explain(smiles: str, name_en: str, parts, trace) -> dict:
+def _explain(skeleton, trace, name_en: str) -> dict:
     """把命名拆成 母体 / 编号 / 取代基 / 立体 四段，每段带原子与条款。"""
     steps = []
     for segment in trace or []:
-        atoms = segment.get("atoms") or []
         decisions = []
         for decision in (segment.get("decisions") or []) + (segment.get("nested_decisions") or []):
             decisions.append({
@@ -209,47 +166,24 @@ def _explain(smiles: str, name_en: str, parts, trace) -> dict:
         steps.append({
             "段": segment.get("label"),
             "片段文字": segment.get("name_terms") or [],
-            "涉及原子": list(atoms)[:40],
+            "涉及原子": list(segment.get("atoms") or [])[:40],
             "条款": segment.get("rule_hint"),
             "判断": decisions,
         })
 
     numbering = {}
-    if parts is not None:
-        for segment in trace or []:
-            if segment.get("key") != "parent":
-                continue
-            for decision in segment.get("decisions") or []:
-                data = decision.get("data") or {}
-                if data.get("atom_to_locant"):
-                    numbering = data["atom_to_locant"]
+    for segment in trace or []:
+        if segment.get("key") != "parent":
+            continue
+        for decision in segment.get("decisions") or []:
+            data = decision.get("data") or {}
+            if data.get("atom_to_locant"):
+                numbering = data["atom_to_locant"]
     return {
         "name": name_en,
         "steps": steps,
         "atom_to_locant": numbering,
-        "skeleton": _skeleton(parts),
-    }
-
-
-def _skeleton(parts) -> dict:
-    if parts is None:
-        return {}
-    group = getattr(parts, "principal_group", None)
-    rule = getattr(group, "resolved_rule", None) if group is not None else None
-    return {
-        "母体碳数": getattr(parts, "parent_length", None),
-        "母体形态": ("环" if getattr(parts, "is_ring", False) else "链"),
-        "保留名": getattr(parts, "retained_name", None),
-        "主官能团": (getattr(rule, "suffix", None) if rule is not None
-                     else getattr(group, "key", None) if group is not None else None),
-        "主官能团位号": list(getattr(group, "locants", None) or []) if group is not None else [],
-        "不饱和键": [{"键": getattr(i, "bond_key", None), "位号": list(getattr(i, "locants", None) or [])}
-                    for i in getattr(parts, "unsaturations", None) or []],
-        "取代基": [{"名": getattr(i, "name", None), "位号": list(getattr(i, "locants", None) or []),
-                    "原子": sorted(getattr(i, "atom_ids", None) or [])}
-                   for i in getattr(parts, "substituents", None) or []],
-        "立体": [list(pair) for pair in getattr(parts, "stereo_features", None) or []],
-        "前修饰": list(getattr(parts, "front_modifiers", None) or []),
+        "skeleton": skeleton.to_dict() if skeleton is not None else {},
     }
 
 
@@ -259,15 +193,10 @@ def _rules_home() -> Path:
     return Path(__file__).resolve().parent / "nomen_data" / "opsin-xml"
 
 
-def _rule_files() -> list[Path]:
-    home = _rules_home()
-    return sorted(home.glob("*.xml")) if home.is_dir() else []
-
-
 def _rule_lookup(query: str, limit: int = 40) -> dict:
     """在本地规则词表里找词：文件名命中就给内容预览，否则全文检索。"""
     needle = (query or "").strip().lower()
-    files = _rule_files()
+    files = sorted(_rules_home().glob("*.xml")) if _rules_home().is_dir() else []
     if not files:
         return {"ok": False, "failure": {
             "code": "no-rule-data",
@@ -303,11 +232,9 @@ def _rule_lookup(query: str, limit: int = 40) -> dict:
 def handle(payload):
     action = str(payload.get("action") or "en").strip().lower()
     payload = dict(payload or {})
-    smiles = str(payload.get("smiles") or payload.get("structure") or payload.get("input") or "").strip()
+    smiles = str(payload.get("smiles") or payload.get("structure")
+                 or payload.get("input") or "").strip()
     name = str(payload.get("name") or "").strip()
-    style = str(payload.get("style") or "infix").strip().lower()
-    order = str(payload.get("order") or "alpha").strip().lower()
-    dialect = str(payload.get("dialect") or "c2017").strip().lower()
     want_verify = payload.get("verify")
     want_verify = True if want_verify is None else bool(want_verify)
 
@@ -338,7 +265,7 @@ def handle(payload):
         return {"ok": True, "channel": "nomenclature", "data": {
             "name": name, "smiles": molmod.canonical(m), "formula": molmod.formula(m),
             "inchikey": molmod.inchikey(m),
-        }, "evidence": {"engine": "OPSIN (py2opsin)"}}
+        }, "evidence": {"engine": "OPSIN 2.10.0 (java -jar)"}}
 
     if not smiles:
         return {"ok": False, "failure": {
@@ -368,78 +295,74 @@ def handle(payload):
         key_name = molmod.inchikey(parsed)
         key_given = molmod.inchikey(m)
         return {"ok": True, "channel": "nomenclature", "data": {
-            "name": name, "match": key_name == key_given, "status":
-                "verified" if key_name == key_given else "mismatch",
+            "name": name, "match": key_name == key_given,
+            "status": "verified" if key_name == key_given else "mismatch",
             "inchikey_from_name": key_name, "inchikey_from_structure": key_given,
             "smiles_from_name": molmod.canonical(parsed),
-        }, "evidence": {"engine": "OPSIN (py2opsin) + InChIKey"}}
+        }, "evidence": {"engine": "OPSIN 2.10.0 + InChIKey"}}
 
-    # en / zh / why 都要先出名字
-    try:
-        name_en, parts = _name_with_parts(molmod.canonical(m))
-    except Exception as exc:  # noqa: BLE001 - openclatura 内部异常也要变成人话
+    canonical = molmod.canonical(m)
+    skeleton, engine_name, error = nomen_skeleton.build(canonical)
+    if skeleton is None:
         return {"ok": False, "failure": {
             "code": "naming-failed",
-            "message": "openclatura 没能命名：" + type(exc).__name__ + ": " + str(exc)[:200],
+            "message": "结构分析失败：" + str(error),
             "hint": "覆盖范围外（聚合物、配位化合物、部分天然产物）时正常会出现这种情况",
         }}
 
-    candidates = [{"engine": "openclatura", "name": name_en}]
-    second = _nispo_name(molmod.canonical(m))
-    if second and second != name_en:
-        candidates.append({"engine": "nispo", "name": second})
+    data = {"smiles": canonical, "formula": molmod.formula(m),
+            "skeleton": skeleton.to_dict()}
 
-    # 两个引擎各出一个名字，统一回读判谁站得住：InChIKey 与输入全等的那个优先。
-    if want_verify:
-        back, error = _read_names([c["name"] for c in candidates])
-        key_in = molmod.inchikey(m)
-        for candidate, text in zip(candidates, back):
-            candidate["verification"] = _judge(text, key_in, error)
-        verified = [c for c in candidates if c["verification"].get("status") == "verified"]
-        primary = verified[0] if verified else candidates[0]
-        for candidate in candidates:
-            candidate["primary"] = candidate is primary
-        name_en = primary["name"]
-        if len(candidates) > 1:
-            for candidate in candidates[1:]:
-                candidate["agrees"] = (candidate["verification"].get("status") == "verified")
-
-    data = {"name": name_en, "smiles": molmod.canonical(m), "formula": molmod.formula(m)}
-    if want_verify:
-        data["verification"] = (candidates[0].get("verification") if len(candidates) == 1
-                                else next((c["verification"] for c in candidates
-                                           if c.get("primary")), candidates[0].get("verification")))
-        if len(candidates) > 1:
-            data["candidates"] = candidates
-            data["engines_agree"] = all(c["verification"].get("status") == "verified"
-                                        for c in candidates)
-
-    if action == "why":
-        _oc = _openclatura()
-        try:
-            analysis = _oc.analyze_smiles(molmod.canonical(m))
-            trace = analysis.trace_segments
-        except Exception:  # noqa: BLE001
-            trace = []
-        data["explanation"] = _explain(molmod.canonical(m), name_en, parts, trace)
+    if action == "en":
+        own = nomen_en.assemble(skeleton)
+        name_en = own["name"]
+        if name_en:
+            data["name"] = name_en
+            data["assembler"] = "own (nomen_en)"
+        else:
+            data["name"] = engine_name
+            data["assembler"] = "openclatura"
+            data["assembler_missing"] = own["pending"]
+        data["engine_name"] = engine_name
+        if want_verify:
+            data["verification"] = _judge(
+                *(lambda back, err: (back[0] if back else "", molmod.inchikey(m), err))(
+                    *_read_names([data["name"]])))
+        return {"ok": True, "channel": "nomenclature", "data": data,
+                "evidence": {"layers": ["nomen_skeleton", "nomen_en"], "rules": "IUPAC 2013"}}
 
     if action == "zh":
-        from . import nomen_zh
-        rendered = nomen_zh.render(m, parts, name_en, style=style, order=order,
-                                   dialect=dialect)
-        data["name_zh"] = rendered["zh"]
-        data["zh_rules"] = {
-            "位号": style, "取代基序": order, "用字": dialect,
-            "依据": ("中国化学会《有机化合物命名原则 2017》：取代基按英文字母序、"
-                     "位号插入母体名；order=cip 给出 1980 规范的次序规则排法"),
-        }
-        if rendered["pending"]:
-            data["pending"] = rendered["pending"]
-            data["hint"] = ("中文渲染缺这些词条，所以整名不给（不做半截翻译）："
-                            + "、".join(rendered["pending"][:8]))
-        if rendered["notes"]:
-            data["notes"] = rendered["notes"]
+        own = nomen_zh.assemble(skeleton)
+        data["name_zh"] = own["name"]
+        data["name"] = engine_name
+        data["zh_rules"] = "中国化学会《有机化合物命名原则 2017》"
+        if own["pending"]:
+            data["pending"] = own["pending"]
+            data["hint"] = ("中文装配缺这些词条，所以整名不给（不做半截翻译）："
+                            + "、".join(own["pending"][:8]))
+        if want_verify:
+            verdict = _judge(*(lambda back, err: (back[0] if back else "",
+                                                  molmod.inchikey(m), err))(
+                *_read_names([engine_name])))
+            data["verification"] = dict(verdict)
+            data["verification"]["note"] = "中文名由同一骨架装配；这条校验针对骨架对应的英文名"
+        return {"ok": True, "channel": "nomenclature", "data": data,
+                "evidence": {"layers": ["nomen_skeleton", "nomen_zh"],
+                             "rules": "中国化学会 2017"}}
 
-    return {"ok": True, "channel": "nomenclature", "data": data,
-            "evidence": {"engines": [c["engine"] for c in candidates],
-                         "rules": "IUPAC 2013 / 中国化学会命名原则 2017"}}
+    if action == "why":
+        import openclatura as oc
+
+        try:
+            trace = oc.analyze_smiles(canonical).trace_segments
+        except Exception:  # noqa: BLE001
+            trace = []
+        data["name"] = engine_name
+        data["explanation"] = _explain(skeleton, trace, engine_name)
+        return {"ok": True, "channel": "nomenclature", "data": data,
+                "evidence": {"layers": ["nomen_skeleton", "explain"]}}
+
+    return {"ok": False, "failure": {
+        "code": "unknown-action",
+        "message": "认识的 action：en | zh | read | why | check | rule",
+    }}

@@ -91,32 +91,40 @@ python -m venv %LOCALAPPDATA%\dsh-chem\runtime
 
 命名分四段：认出母体与官能团、比较谁当母体、比较从哪头编号、把名字拼回去。
 教材把第二段拆散在每类化合物里各讲一遍，第四段几乎没有；代码必须写成通用函数，
-所以它不漏。dsh-chem 按同一套分工实现：
+所以它不漏。dsh-chem 按同一套分工实现，**英文和中文是两套独立的装配代码**：
 
 ```text
-chem_name(action="zh", smiles="CC(C)O")        # 丙烷-2-醇（中文系统名）
-chem_name(action="en", smiles="CC(C)O")        # propan-2-ol
+nomen_skeleton.py   结构分析：分子 → 中性骨架（语义键 + 位号，没有词）
+nomen_en.py         英文装配：自带英文词表与英文构词规则
+nomen_zh.py         中文装配：自带中文词表与中国化学会 2017 构词规则
+```
+
+两边只共用第一层——那是在比较分子，与语言无关。改中文不会碰到英文，反之亦然。
+
+```text
+chem_name(action="zh", smiles="CC(C)O")             # 丙烷-2-醇
+chem_name(action="en", smiles="CC(C)O")             # propan-2-ol
 chem_name(action="read", name="spiro[4.5]decane")   # 名称 → 结构
-chem_name(action="why", smiles="CCO")          # 母体/编号/取代基逐段依据 + Blue Book 条款
+chem_name(action="why", smiles="CCO")               # 母体/编号/取代基逐段依据 + Blue Book 条款
 chem_name(action="check", name="2-methylpentane", smiles="CCC(C)CC")
 ```
 
 `action="check"` 给出的是判定而不是意见：把名字解析回结构，与给定结构比 InChIKey，
 全等才算对。上面那条会返回 `match: false`——2-甲基戊烷不是这个结构。
 
-**中文名不是英文名换词**。现行规范（中国化学会 2017）取代基按**英文字母序**排、
-位号**写进母体名**；1980 规范按**次序规则**排、位号写在母体前。同一结构两版给出的
-名字不同：
+中文按**现行规范**（中国化学会《有机化合物命名原则 2017》）：取代基按英文字母序、
+位号写进母体名、复杂取代基用 双/三 加括号。1980 那一套（次序规则、`2-丁醇`、`氧代`）
+没有实现，两套混在一份代码里容易给出既不是 2017 也不是 1980 的名字。
 
-```text
-3-乙基-4-甲基己烷    ← 2017（默认，order="alpha"）
-4-乙基-3-甲基己烷    ← 1980（order="cip"，多数教材口径）
-```
+三组已核对的 2017 实例（出自《大学化学》2020, 35(7):130-141）：
 
-默认按现行规范，输出里的 `zh_rules` 会写明这次用了哪一套。位号写法可切
-`style="prefix"`（`2-丁醇`），旧用字可切 `dialect="c1980"`（如 `oxo` 译"氧代"）。
+| 结构 | 2017 中文名 | 1980 写法 |
+|---|---|---|
+| 3-ethyl-4-methylhexane | 3-乙基-4-甲基己烷 | 3-甲基-4-乙基己烷 |
+| 3-ethyl-2,5-dimethylhexane | 3-乙基-2,5-二甲基己烷 | 2,5-二甲基-3-乙基己烷 |
+| 5-ethyl-3,7-dimethylundecane | 5-乙基-3,7-二甲基十一烷 | 3,7-二甲基-5-乙基十一烷 |
 
-写出去的名字一律带回读状态：`verified` / `mismatch` / `unparsable` /
+写出去的英文名一律带回读状态：`verified` / `mismatch` / `unparsable` /
 `opsin-unavailable`。规范来源、引擎对比、覆盖边界与扩展方式见
 [docs/NOMENCLATURE.md](docs/NOMENCLATURE.md)。
 

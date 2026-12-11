@@ -456,3 +456,42 @@ Cl / Br / I 全被挡住（用户附图）。
 
 **未验证**：宿主是否真能让 `chem_name` 出现在工具面里——本机 DSH 0.2.2-rc.5 的插件无热重载，
 需要重启后确认。工具描述与 16→17 的计数已同步到 `lib/index.js` 与 README。
+
+## 2026-12-11 · 命名拆成两套独立代码（英文 / 中文），删掉 1980
+
+用户要求：只要 2017 一套中文，且英文与中文各写一份，不要"英文写完再汉化"。
+
+**结构**
+- `engine/core/chem/nomen_skeleton.py`（新）：感知 + 选择。分子 → `Skeleton`，
+  里面只有语义键（`methyl`、`oic_acid`）和位号，没有任何语言的词。取代基短语解析成
+  `Node` 树（`4-(2-methylpropyl)phenyl` → phenyl 挂一个带位号 2 的 methylpropyl）。
+- `engine/core/chem/nomen_en.py`（新）：英文装配。自带 STEM_EN / SUFFIX_EN /
+  PREFIX_EN / MULT_EN，自己处理省 e、倍乘词 a、ene 在 yne 前、位号省略。
+  超出词表返回 None，由门面退回 openclatura 成品名并标注 `assembler`。
+- `engine/core/chem/nomen_zh.py`（重写）：中文装配。自带中文词表与 2017 构词规则
+  （字母序、位号进母体、双/三 加括号、烷的去留）。缺词即 `pending`，不兜底。
+- `engine/core/chem/name.py`（重写）：只做门面——动作分发、OPSIN 回读校验、
+  规则词表、Blue Book 索引。
+
+**删掉的**：`order`（alpha/cip）、`style`（infix/prefix）、`dialect`（c2017/c1980）
+三个开关，以及 CIP 次序规则比较器、位号反向重编号、1980 用字表。工具参数同步精简。
+
+**修掉的三个错（都会产出错名字，属安全类）**
+- 复杂取代基按 `node.key` 合并 → 两个不同的复杂取代基被当成同一个，输出 `bis(...)`。
+  改用原始短语 `node.raw` 作合并键。
+- 酯的捷径不看其它取代基 → 一个复杂苯甲酸酯被写成 `methyl benzoate`。
+  加条件：无其它取代基、无重键。
+- `_render_node` 遇到空词条返回空串 → 名字里凭空少一段。改为抛 `MissingWord`。
+
+**新增检验脚本**：`docs/nomen-check.py`，59 个教科书分子逐条输出
+「英文自装 / 与引擎是否一致 / OPSIN 回读 / 中文」。
+
+**验证**
+- 教科书 59 条：回读 59/59、中文 59/59、自装英文与引擎逐字一致 58/59
+  （唯一差异 `1-phenylethanone` vs `1-phenylethan-1-one`，两者都合法）。
+- 《大学化学》2020, 35(7):130-141 原文三组 2017 实例逐字命中：
+  `3-乙基-4-甲基己烷`、`3-乙基-2,5-二甲基己烷`、`5-乙基-3,7-二甲基十一烷`。
+- ZINC22 抽样 200 条：回读一致 195、**错结构 0**；自装覆盖 1 条（其余退回引擎）。
+- `node --check lib/index.js` 与全部模块 `py_compile` 通过。
+
+**未验证**：宿主重启后 `chem_name` 的参数是否与声明一致（插件无热重载）。
