@@ -829,7 +829,8 @@ function setElement(symbol) {
     // 元素条换了，工具按钮角上的元素记号也要跟着换。
     UI.setActiveTool(S.tool)
   }
-  UI.toast('元素工具：点原子改成 ' + symbol, 'info')
+  // 不再弹「元素工具：点原子改成 X」—— 元素条上的高亮和工具按钮角标已经说明当前是哪个，
+  // 气泡只是压住元素条本身（2026-12-11 反馈）。
 }
 
 function setRing(id) {
