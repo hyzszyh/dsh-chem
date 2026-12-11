@@ -10,3 +10,5 @@ __pycache__/
 web/.dev-on
 # 本机安装快照（含机器路径，已过期）
 install.json
+# 调研时收到的源码包（15 MB，内容已提炼进 docs/ 与 engine/core/chem/nomen_data/）
+有机命名引擎-*.zip

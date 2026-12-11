@@ -1,6 +1,6 @@
 # dsh-chem：让 AI 准确读懂你画的有机分子
 
-**DSH 化学绘图插件**：在侧栏手绘结构，或导入 RDKit SMILES，再把明确的分子结构直接发送给 AI 对话。配套 16 个本机化学工具，可计算性质、配平反应、绘制投稿图、批改结构答案。
+**DSH 化学绘图插件**：在侧栏手绘结构，或导入 RDKit SMILES，再把明确的分子结构直接发送给 AI 对话。配套 17 个本机化学工具，可计算性质、配平反应、绘制投稿图、批改结构答案，并给出**经回读校验的英文 IUPAC 名与中文系统名**。
 
 AI 能描述一张结构图，却未必能准确读准每个原子、键和立体化学。ChemDraw、KingDraw 等绘图软件与现代 AI agent 的联动也不足：导出的图片仍要经过识别，复制文本又可能丢掉结构信息。给 AI 一张截图，结果取决于图片识别模型；自己转写 SMILES，则容易漏掉手性中心、电荷或片段连接。
 
@@ -9,6 +9,7 @@ dsh-chem 把这一步变成确定的结构输入：你在 DSH 内画好分子，
 - **适合**：化学学生、有机化学与药物化学学习者、实验室研究人员，以及需要让 AI 处理明确分子结构的 DSH 用户。
 - **输入方式**：面板手绘、SMILES 导入；名称与图片识别作为辅助途径，结果需核对。
 - **计算与输出**：分子式、分子量、精确质量、logP、TPSA、反应配平、投料与产率、HRMS、NMR/IR 估算、投稿图与 Office 文档。
+- **命名**：结构出英文 IUPAC 名与中文系统名，名称读回结构，出名字自动回读校验。中文按中国化学会现行规范（取代基字母序、位号插入母体名），可切到 1980 教材口径。
 - **运行方式**：DSH 插件 + 右侧化学面板 + 本机 Python（RDKit 2026.09）。默认离线运行，只有显式启用 PubChem 查询时才联网。
 
 ![化学面板](docs/images/panel-structure.png)
@@ -50,8 +51,11 @@ dsh plugin --profile desktop add link:<本目录绝对路径>
 ```bat
 python -m venv %LOCALAPPDATA%\dsh-chem\runtime
 %LOCALAPPDATA%\dsh-chem\runtime\Scripts\python.exe -m pip install ^
-  rdkit numpy pandas scikit-learn scipy pillow pymupdf python-docx openpyxl rdchiral
+  rdkit numpy pandas scikit-learn scipy pillow pymupdf python-docx openpyxl rdchiral ^
+  openclatura nispo py2opsin
 ```
+
+命名功能另有两项要求：`openclatura`（结构 → 英文名）、`nispo`（第二意见，无 Java 依赖）；名称转结构需要 Java 11+ 与 OPSIN，`py2opsin` 包内自带 jar，只要 `java` 在 `PATH` 上即可。缺任一引擎时，对应方向会明确报不可用，其余功能不受影响。
 
 插件默认使用上述解释器。如需指定其他位置，可将 `DSH_CHEM_PYTHON` 设为 `python.exe` 的路径，或在 `%LOCALAPPDATA%\dsh-chem\runtime.json` 的 `venv` 字段中填写路径。
 
@@ -83,11 +87,45 @@ python -m venv %LOCALAPPDATA%\dsh-chem\runtime
 
 ![所有功能](docs/images/panel-all.png)
 
+## 命名：给结构一个能被复核的名字
+
+命名分四段：认出母体与官能团、比较谁当母体、比较从哪头编号、把名字拼回去。
+教材把第二段拆散在每类化合物里各讲一遍，第四段几乎没有；代码必须写成通用函数，
+所以它不漏。dsh-chem 按同一套分工实现：
+
+```text
+chem_name(action="zh", smiles="CC(C)O")        # 丙烷-2-醇（中文系统名）
+chem_name(action="en", smiles="CC(C)O")        # propan-2-ol
+chem_name(action="read", name="spiro[4.5]decane")   # 名称 → 结构
+chem_name(action="why", smiles="CCO")          # 母体/编号/取代基逐段依据 + Blue Book 条款
+chem_name(action="check", name="2-methylpentane", smiles="CCC(C)CC")
+```
+
+`action="check"` 给出的是判定而不是意见：把名字解析回结构，与给定结构比 InChIKey，
+全等才算对。上面那条会返回 `match: false`——2-甲基戊烷不是这个结构。
+
+**中文名不是英文名换词**。现行规范（中国化学会 2017）取代基按**英文字母序**排、
+位号**写进母体名**；1980 规范按**次序规则**排、位号写在母体前。同一结构两版给出的
+名字不同：
+
+```text
+3-乙基-4-甲基己烷    ← 2017（默认，order="alpha"）
+4-乙基-3-甲基己烷    ← 1980（order="cip"，多数教材口径）
+```
+
+默认按现行规范，输出里的 `zh_rules` 会写明这次用了哪一套。位号写法可切
+`style="prefix"`（`2-丁醇`），旧用字可切 `dialect="c1980"`（如 `oxo` 译"氧代"）。
+
+写出去的名字一律带回读状态：`verified` / `mismatch` / `unparsable` /
+`opsin-unavailable`。规范来源、引擎对比、覆盖边界与扩展方式见
+[docs/NOMENCLATURE.md](docs/NOMENCLATURE.md)。
+
 ## 工具
 
 | 工具 | 用途 |
 |---|---|
 | `chem_parse` | 将名称、图片或序列转换为结构；图片识别会比较本机引擎的候选结果 |
+| `chem_name` | 结构出英文 IUPAC 名与中文系统名，名称读回结构，逐段解释命名依据，回读校验 |
 | `chem_clean` | 检查价键、芳香性、电荷等结构问题，支持规范化与药化结构警示 |
 | `chem_draw` | 绘制分子、反应式、机理箭头、联系表和 3D 构象，导出 PNG、SVG、PDF、TIFF 或 EPS |
 | `chem_props` | 计算分子式、精确质量、分子量、logP、TPSA、QED 等性质 |
@@ -104,11 +142,11 @@ python -m venv %LOCALAPPDATA%\dsh-chem\runtime
 | `chem_vendor` | 读取 CDX、检测 ChemDraw 安装并生成预览，支持本地 CDXML 等格式 |
 | `chem_workspace` | 读取、替换或追加面板画布，也可处理用户发送的结构和历史版本 |
 
-前 15 个工具由 `engine/bin/chem.py` 执行。`chem_workspace` 直接读写 `%LOCALAPPDATA%\dsh-chem\editor\canvas.json`，仅在 SMILES 与二维坐标转换时调用引擎。
+前 16 个工具由 `engine/bin/chem.py` 执行。`chem_workspace` 直接读写 `%LOCALAPPDATA%\dsh-chem\editor\canvas.json`，仅在 SMILES 与二维坐标转换时调用引擎。
 
 ### 按需开启
 
-16 个化学工具的完整定义约占 3.4k token。为避免不涉及化学的会话也加载这些定义，可先用 `chem_tools` 开启：
+17 个化学工具的完整定义约占 3.4k token。为避免不涉及化学的会话也加载这些定义，可先用 `chem_tools` 开启：
 
 ```text
 chem_tools(action="enable")
@@ -116,7 +154,7 @@ chem_tools(action="enable")
 
 开启后，其余工具在后续模型步骤中可用，本会话不再自动关闭。`chem_tools(action="list")` 只查看目录。
 
-**已知限制**：在 DSH 0.2.2-rc.5 上实测，宿主未求值工具可见性条件，16 个工具仍随请求注入，`chem_tools` 的开关不起作用。诊断过程见 `PATCH.md` 2026-12-06 条。设置 `DSH_CHEM_TOOLS=always` 可显式回到「全部常驻」。
+**已知限制**：在 DSH 0.2.2-rc.5 上实测，宿主未求值工具可见性条件，17 个工具仍随请求注入，`chem_tools` 的开关不起作用。诊断过程见 `PATCH.md` 2026-12-06 条。设置 `DSH_CHEM_TOOLS=always` 可显式回到「全部常驻」。
 
 ## 目录
 
@@ -134,6 +172,8 @@ docs/        界面规范、路线图和历史记录
 - CDX 二进制写入和 ChemDraw OLE 依赖本机 ChemDraw 接口。接口不可用时返回 `needs-vendor` 或 `vendor-save-failed`；CDXML 使用本地解析。
 - NMR 为规则估算，结果会标注估算值；不读取原始 FID 文件，也不进行寻峰积分。
 - 逆合成使用本地模板库，结果仅供断键参考。
+- 命名覆盖链、环、桥环、螺环、稠环、常见官能团与保留名；聚合物、配位化合物与部分天然产物会返回 `naming-failed`，不猜。中文词表缺词时整名不给，`pending` 列出缺哪个词。
+- 中文规范条文来自同行评议文献而非原书逐字核对（该书无合法免费全文），差异点与待核项列在 `docs/NOMENCLATURE.md`。
 - 未安装 CAS 本地库时不解析 CAS 号；显式启用 `network=true` 时可通过 PubChem 查询。
 - 缺少 Python 依赖时，工具会返回失败原因和所需安装的包。
 

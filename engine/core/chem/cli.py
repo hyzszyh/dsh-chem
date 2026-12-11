@@ -7,10 +7,11 @@ the single JSON line the plugin parses.
 
 from __future__ import annotations
 
-from . import (calc, clean, compare, contract, db, draw, enum, exam, ml, office,
-               parse, props, retro, spectra, table, vendor)
+from . import (calc, clean, compare, contract, db, draw, enum, exam, ml, name,
+               office, parse, props, retro, spectra, table, vendor)
 
 HANDLERS = {
+    "name": name.handle,
     "props": props.handle,
     "clean": clean.handle,
     "calc": calc.handle,

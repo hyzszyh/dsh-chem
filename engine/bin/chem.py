@@ -16,8 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "core"))
 
-TOOLS = ["parse", "clean", "draw", "props", "calc", "compare", "table", "db",
-         "ml", "enum", "retro", "spectra", "exam", "office", "vendor"]
+TOOLS = ["parse", "name", "clean", "draw", "props", "calc", "compare", "table",
+         "db", "ml", "enum", "retro", "spectra", "exam", "office", "vendor"]
 
 # 模块名和 pip 包名经常不是一个词。缺依赖时给出能直接粘进命令行的名字，
 # 而不是把 ModuleNotFoundError 原样丢给用户。

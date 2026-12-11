@@ -414,3 +414,45 @@ Cl / Br / I 全被挡住（用户附图）。
 
 本次只改文字，没有调整插件结构或计算逻辑。README 同时注明：按需可见在当前宿主中尚未完成
 真机验证，实现与诊断记录保留在 2026-12-06 条目中。
+
+## 2026-12-11 · 集成有机命名：结构 ⇄ 名称（第 16 个前向工具 chem_name）
+
+用户提供 `有机命名引擎-20261207.zip`（OPSIN / openclatura / Orthonym 三个开源实现 + 自己写的
+`命名.py`、`中文命名.py`、准确率实测），要求把系统命名的代码与规范全部集成进插件。
+
+**新增**
+- `engine/core/chem/name.py`：六种动作 en / zh / read / why / check / rule。
+  - en：openclatura 0.4.5 出英文 IUPAC 名，同时抓 `AssemblyParts`（内部接口，见下）
+  - zh：`nomen_zh.py` 按中国化学会构词规则出中文系统名
+  - read：OPSIN 2.10.0 把名字读回结构
+  - why：把命名拆成母体/编号/取代基/立体四段，带原子号与 Blue Book 条款号
+  - check：名字 ↔ 结构判定（InChIKey 全等）
+  - rule：在本地 48 个 OPSIN 规则 XML 上检索后缀、词干、杂环词干
+- `engine/core/chem/nomen_zh.py`：中文渲染器。吃结构化字段不吃英文名字符串，
+  因为中文按字母序（2017）/次序规则（1980）排、英文按字母序排，两条序不同，
+  字符串替换一定排错。带 `_hetero_guard`：融合杂环保留名没命中时拒绝出名字，
+  避免把环上杂原子丢掉。
+- `engine/core/chem/nomen_data/opsin-xml/`：OPSIN 2.10.0 的 48 个规则 XML 原样收录（524 KB，MIT）。
+- `docs/NOMENCLATURE.md`：规范来源、开源实现全景、中文规范差异、覆盖与限制、扩展方式。
+- 第二意见：NISPO 0.2.2（纯 RDKit，无 Java）。两个引擎各出一个名字，都送 OPSIN 回读，
+  InChIKey 与输入全等的那个才算通过。
+
+**依赖**（已装进 `%LOCALAPPDATA%\dsh-chem\runtime`）：`openclatura==0.4.5`、`nispo==0.2.2`、
+`py2opsin==1.3.0`（只借它定位 jar）。名称转结构需要 Java，本机 `java 25.0.1` 实测可用。
+
+**两个坑（写进 docs §7）**
+- py2opsin 在 stdout 被重定向时崩：它拿 `sys.stdout.encoding`（None）去 decode 子进程输出，
+  抛 TypeError 后再把异常拼进警告字符串，真正的错误反而丢了。所以只借它找 jar，实际 `java -jar`。
+- OPSIN 文件模式**每个输入恰好占一行，解析失败是空行**。过滤空行会让后面所有结果错位一位，
+  实测把 A 的 SMILES 认成 B 的（200 条里 172 条假 mismatch）。已修。
+
+**验证**（`%LOCALAPPDATA%\dsh-chem\runtime\Scripts\python.exe`）
+- 教科书分子 46 条：英文名 46/46，OPSIN 回读 46/46，中文名 46/46。
+- ZINC22 抽样 200 条：英文名 200/200，回读一致 195、**错结构 0**、读不回 5（2.5%，小写 s/r 所致）；
+  中文名 11/200（缺词走 pending，不做半截翻译）。
+- 逐条核对样例：`3-乙基-4-甲基己烷`（order=alpha）↔ `3-甲基-4-乙基己烷`（order=cip，编号同步反向）、
+  `2-(4-(2-甲基丙基)苯基)丙酸`、`5,6-二氯-N-(丙-2-炔-1-基)喹啉-3-甲酰胺`。
+- `node --check lib/index.js` 通过；`py_compile` 全部模块通过。
+
+**未验证**：宿主是否真能让 `chem_name` 出现在工具面里——本机 DSH 0.2.2-rc.5 的插件无热重载，
+需要重启后确认。工具描述与 16→17 的计数已同步到 `lib/index.js` 与 README。
