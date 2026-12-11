@@ -132,6 +132,10 @@ def _read_names(names: list[str]) -> tuple[list[str], str | None]:
     return lines[:len(names)], detail
 
 
+def _has_cjk(text: str) -> bool:
+    return any("\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf" for ch in str(text))
+
+
 def _judge(text: str, key_in: str, error: str | None) -> dict:
     """回读校验：名字再解析回结构，InChIKey 逐位全等才算通过。"""
     if error:
@@ -242,6 +246,12 @@ def handle(payload):
         return _rule_lookup(str(payload.get("query") or ""))
 
     if action == "read":
+        if _has_cjk(name):
+            return {"ok": False, "failure": {
+                "code": "chinese-name-unsupported",
+                "message": "OPSIN 只认英文 IUPAC 名，读不了中文名：" + name,
+                "hint": "先用 action=zh 由结构得到中文名；中文名反查结构目前没有可靠解析器",
+            }}
         if not name:
             return {"ok": False, "failure": {
                 "code": "missing-name",
@@ -279,6 +289,12 @@ def handle(payload):
                                          "hint": "SMILES 或 molblock 都可"}}
 
     if action == "check":
+        if _has_cjk(name):
+            return {"ok": False, "failure": {
+                "code": "chinese-name-unsupported",
+                "message": "OPSIN 只认英文 IUPAC 名，判不了中文名：" + name,
+                "hint": "把中文名对应的英文系统名给 name，或先用 action=zh 确认中文名",
+            }}
         if not name:
             return {"ok": False, "failure": {"code": "missing-name",
                                              "message": "action=check 要同时给 name 与 smiles"}}
@@ -304,6 +320,13 @@ def handle(payload):
     canonical = molmod.canonical(m)
     skeleton, engine_name, error = nomen_skeleton.build(canonical)
     if skeleton is None:
+        if action == "en" and engine_name:
+            # 引擎给了名字但没交结构化字段（联苯这类走的是另一条装配路径）：
+            # 英文照给，并说明中文那一层用不上
+            return {"ok": True, "channel": "nomenclature", "data": {
+                "name": engine_name, "smiles": canonical, "formula": molmod.formula(m),
+                "assembler": "openclatura", "note": "无结构化字段，中文装配不可用",
+            }, "evidence": {"layers": ["openclatura"], "rules": "IUPAC 2013"}}
         return {"ok": False, "failure": {
             "code": "naming-failed",
             "message": "结构分析失败：" + str(error),

@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import re
 
-from .nomen_skeleton import (PARENT_BICYCLO, PARENT_RETAINED, PARENT_RING,
-                             PARENT_SPIRO, PARENT_TRICYCLO, Node)
+from .nomen_skeleton import (PARENT_BICYCLO, PARENT_CHAIN, PARENT_RETAINED,
+                             PARENT_RING, PARENT_SPIRO, PARENT_TRICYCLO, Node)
 
 STEM_ZH = {1: "甲", 2: "乙", 3: "丙", 4: "丁", 5: "戊",
            6: "己", 7: "庚", 8: "辛", 9: "壬", 10: "癸"}
@@ -37,13 +37,14 @@ SUFFIX_ZH = {
     "sulfonic_acid": "磺酸", "sulfinic_acid": "亚磺酸",
     "sulfonamide": "磺酰胺", "sulfinamide": "亚磺酰胺",
     "sulfonate": "磺酸酯", "carboxamide": "甲酰胺", "imine": "亚胺",
+    "carbaldehyde": "甲醛",
 }
 
 RETAINED_ZH = {
     "benzene": "苯", "toluene": "甲苯", "xylene": "二甲苯",
     "naphthalene": "萘", "anthracene": "蒽", "phenanthrene": "菲",
     "phenol": "苯酚", "aniline": "苯胺",
-    "benzoic_acid": "苯甲酸", "oxalic_acid": "草酸",
+    "benzoic_acid": "苯甲酸", "benzaldehyde": "苯甲醛", "oxalic_acid": "草酸",
     "formic_acid": "甲酸", "acetic_acid": "乙酸",
     "propionic_acid": "丙酸", "butyric_acid": "丁酸",
     "formamide": "甲酰胺", "acetamide": "乙酰胺",
@@ -63,6 +64,8 @@ RETAINED_ZH = {
     "cyclopentane": "环戊烷", "cyclohexane": "环己烷",
     "cycloheptane": "环庚烷", "cyclooctane": "环辛烷",
     "cubane": "立方烷", "adamantane": "金刚烷",
+    "piperidine": "哌啶", "morpholine": "吗啉", "1,4-dioxane": "1,4-二氧杂环己烷",
+    "benzamide": "苯甲酰胺",
 }
 
 # 酯：中文是 酸 + 烷基 + 酯（乙酸甲酯），英文是 烷基 + 酸酯（methyl acetate），
@@ -258,6 +261,31 @@ def _render_node(node: Node | None) -> str:
 
 # ---------------------------------------------------------------- 组装
 
+# 这些后缀的位号天然在末端（1 位），中文名里一律不写：丁酸、丁醛、丁腈、环己烷羧酸
+_CHAIN_TERMINAL = {"oic_acid", "dioic_acid", "al", "dial", "nitrile", "dinitrile"}
+
+# 环母体接这些辅音开头的后缀时要保留"烷"：环己烷羧酸、苯磺酸
+_RING_KEEP_ANE = {"羧酸", "二羧酸", "磺酸", "亚磺酸", "磺酰胺", "亚磺酰胺", "甲醛"}
+
+
+def _principal_locants(skeleton) -> list[str]:
+    """主官能团位号：唯一且无取代基时省（乙醇），有取代基时写（2-甲氧基乙烷-1-醇），
+    苯环上的单个主官能团也省（苯磺酸）。"""
+    locants = [str(x) for x in (skeleton.principal_locants or [])]
+    if not locants:
+        return []
+    # 链端后缀（酸/醛/腈）在中文化名里从不带位号；环上的羧酸、磺酸、甲醛
+    # 则要看有没有取代基（吡啶-3-甲酸 vs 环己烷羧酸）
+    if (skeleton.parent_kind == PARENT_CHAIN and skeleton.principal_key in _CHAIN_TERMINAL) \
+            or skeleton.parent_length <= 1:
+        return []
+    quiet = ((not skeleton.groups and not skeleton.unsaturations)
+             or skeleton.retained_key == "benzene")
+    if locants == ["1"] and quiet:
+        return []
+    return locants
+
+
 def _base_word(skeleton, stem: str, unsat_parts, suffix_word: str,
                suffix_locants: list[str]) -> str:
     parent_length = skeleton.parent_length
@@ -276,7 +304,10 @@ def _base_word(skeleton, stem: str, unsat_parts, suffix_word: str,
         if suffix_locants:
             # 丙烷-2-醇 / 丁-2-烯-1-醇：带位号时保留"烷"（有烯时用烯）
             return stem + (unsat_text or "烷") + "-" + _locants(suffix_locants) + "-" + suffix_word
-        # 乙醇 / 乙醛 / 丙酸：后缀唯一，母体不带"烷"
+        # 乙醇 / 乙醛 / 丙酸：后缀唯一，母体不带"烷"；
+        # 但环母体接羧酸/磺酸这类后缀时要保留"烷"（环己烷羧酸）
+        if skeleton.parent_kind == PARENT_RING and suffix_word in _RING_KEEP_ANE:
+            return stem + unsat_text + "烷" + suffix_word
         return stem + unsat_text + suffix_word
     if unsat_text:
         return stem + unsat_text
@@ -347,7 +378,30 @@ def assemble(skeleton) -> dict:
             if common:
                 return {"name": stereo + common, "pending": []}
 
-        if skeleton.retained_key:
+        # 酯：酸 + 烷基 + 酯（2-羟基丙酸乙酯）。酸的骨架仍按母体拼，
+        # 酯基位号不写，烷基来自 front。
+        ester_body = None
+        if skeleton.principal_key == "oate" and skeleton.front:
+            unsat_text = ""
+            for item in sorted(skeleton.unsaturations,
+                               key=lambda u: 0 if u["kind"] == "double" else 1):
+                kind = item["kind"]
+                locants = sorted(item["locants"], key=lambda x: int(x) if x.isdigit() else 0)
+                piece = _mult(len(locants)) + UNSAT_ZH[kind]
+                unsat_text += ("-" + _locants(locants) + "-" + piece) if locants else piece
+            acid = _stem(skeleton.parent_length) + unsat_text + (
+                "二酸" if len(skeleton.principal_locants) > 1 else "酸")
+            counts: dict[str, int] = {}
+            for key in skeleton.front:
+                counts[key] = counts.get(key, 0) + 1
+            alkyl = ""
+            for key, times in counts.items():
+                alkyl += _mult(times) + _token(key).replace("基", "")
+            ester_body = acid + alkyl + "酯"
+
+        if ester_body is not None:
+            body = ester_body
+        elif skeleton.retained_key:
             body = RETAINED_ZH.get(skeleton.retained_key)
             if body is None:
                 raise MissingWord("保留名:" + skeleton.retained_key)
@@ -355,8 +409,8 @@ def assemble(skeleton) -> dict:
                 word = SUFFIX_ZH.get(skeleton.principal_key)
                 if word is None:
                     raise MissingWord("后缀:" + skeleton.principal_key)
-                locants = list(skeleton.principal_locants)
-                word = _mult(len(locants)) + word
+                locants = _principal_locants(skeleton)
+                word = _mult(len(skeleton.principal_locants)) + word
                 body += ("-" + _locants(locants) + "-" + word) if locants else word
         else:
             stem = _stem(skeleton.parent_length)
@@ -372,11 +426,10 @@ def assemble(skeleton) -> dict:
                 word = SUFFIX_ZH.get(skeleton.principal_key)
                 if word is None:
                     raise MissingWord("后缀:" + skeleton.principal_key)
-                count = len(skeleton.principal_locants)
-                suffix_word = _mult(count) + word
-                if (skeleton.principal_locants and skeleton.principal_locants != ["1"]
-                        and not skeleton.elide_principal_locant):
-                    suffix_locants = list(skeleton.principal_locants)
+                locants = _principal_locants(skeleton)
+                suffix_word = _mult(len(skeleton.principal_locants)) + word
+                if locants:
+                    suffix_locants = locants
             body = _base_word(skeleton, stem, unsat_parts, suffix_word, suffix_locants)
 
         head = "-".join(((_locants(loc) + "-") if loc else "") + text

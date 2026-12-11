@@ -69,6 +69,8 @@ RETAINED_EN = {
     "cyclopentane": "cyclopentane", "cyclohexane": "cyclohexane",
     "cycloheptane": "cycloheptane", "cyclooctane": "cyclooctane",
     "cubane": "cubane", "adamantane": "adamantane",
+    "piperidine": "piperidine", "morpholine": "morpholine", "1,4-dioxane": "1,4-dioxane",
+    "benzamide": "benzamide",
 }
 
 RETAINED_ESTER_EN = {
@@ -123,6 +125,26 @@ class MissingWord(Exception):
     def __init__(self, word: str):
         super().__init__(word)
         self.word = word
+
+
+# 这些后缀的位号天然在末端（1 位），英文名里也不写：butanoic acid / butanal / butanenitrile
+_CHAIN_TERMINAL = {"oic_acid", "dioic_acid", "al", "dial", "nitrile", "dinitrile"}
+
+
+def _principal_locants(skeleton) -> list:
+    locants = [str(x) for x in (skeleton.principal_locants or [])]
+    if not locants:
+        return []
+    # 链端后缀（酸/醛/腈）在中文化名里从不带位号；环上的羧酸、磺酸、甲醛
+    # 则要看有没有取代基（吡啶-3-甲酸 vs 环己烷羧酸）
+    if (skeleton.parent_kind == PARENT_CHAIN and skeleton.principal_key in _CHAIN_TERMINAL) \
+            or skeleton.parent_length <= 1:
+        return []
+    quiet = ((not skeleton.groups and not skeleton.unsaturations)
+             or skeleton.retained_key == "benzene")
+    if locants == ["1"] and quiet:
+        return []
+    return locants
 
 
 def _stem(n: int) -> str:
@@ -272,6 +294,15 @@ def assemble(skeleton) -> dict:
 
         pieces.sort(key=lambda row: (row[0], row[1]))
 
+        # 酯：烷基 + 酸酯（ethyl 2-hydroxypropanoate）。酯基位号不写。
+        ester_alkyl = ""
+        if skeleton.principal_key == "oate" and skeleton.front:
+            counts: dict[str, int] = {}
+            for key in skeleton.front:
+                counts[key] = counts.get(key, 0) + 1
+            ester_alkyl = " ".join(MULT_EN.get(times, "") + PREFIX_EN.get(key, key)
+                                   for key, times in counts.items())
+
         if skeleton.retained_key:
             base = RETAINED_EN.get(skeleton.retained_key)
             if base is None:
@@ -283,7 +314,8 @@ def assemble(skeleton) -> dict:
                 if word is None:
                     pending.append("后缀:" + skeleton.principal_key)
                     return {"name": None, "pending": pending}
-                locants = list(skeleton.principal_locants)
+                word = MULT_EN.get(len(skeleton.principal_locants), "") + word
+                locants = _principal_locants(skeleton)
                 body += ("-" + ",".join(locants) + "-" + word) if locants else word
         else:
             stem = _stem(skeleton.parent_length)
@@ -296,25 +328,24 @@ def assemble(skeleton) -> dict:
             unsat_parts = [(item["kind"], list(item["locants"]))
                            for item in skeleton.unsaturations]
             suffix_word, suffix_locants = "", []
-            if skeleton.principal_key:
+            if skeleton.principal_key == "oate" and ester_alkyl:
+                suffix_word = "dioate" if len(skeleton.principal_locants) > 1 else "oate"
+                suffix_locants = []
+            elif skeleton.principal_key:
                 word = SUFFIX_EN.get(skeleton.principal_key)
                 if word is None:
                     pending.append("后缀:" + skeleton.principal_key)
                     return {"name": None, "pending": pending}
-                count = len(skeleton.principal_locants)
-                suffix_word = MULT_EN.get(count, "") + word
-                if (count > 1 and not skeleton.elide_principal_locant
-                        and skeleton.principal_locants != ["1"]):
-                    suffix_locants = list(skeleton.principal_locants)
-                elif skeleton.principal_locants and skeleton.principal_locants != ["1"] \
-                        and not skeleton.elide_principal_locant:
-                    suffix_locants = list(skeleton.principal_locants)
+                suffix_word = MULT_EN.get(len(skeleton.principal_locants), "") + word
+                suffix_locants = _principal_locants(skeleton)
+
             body = _join_base(stem, unsat_parts, suffix_word, suffix_locants, ring,
                               skeleton.parent_length)
 
         head = "-".join(((",".join(loc) + "-") if loc else "") + text
                         for _, loc, text in pieces)
-        return {"name": stereo + head + body, "pending": []}
+        return {"name": ester_alkyl + (" " if ester_alkyl else "") + stereo + head + body,
+                "pending": []}
     except MissingWord as exc:
         pending.append(exc.word)
         return {"name": None, "pending": pending}
