@@ -91,7 +91,7 @@ chem_tools(action="enable")
 
 开启后，其余工具在后续模型步骤中可用，本会话不再自动关闭。`chem_tools(action="list")` 只查看目录。
 
-如果宿主未调用工具可见性条件，可按当前版本的实际行为使用；相关实现和已知情况见 `PATCH.md`。设置 `DSH_CHEM_TOOLS=always` 可让全部工具常驻。
+**已知限制**：在 DSH 0.2.2-rc.5 上实测，宿主未求值工具可见性条件，16 个工具仍随请求注入，`chem_tools` 的开关不起作用。诊断过程见 `PATCH.md` 2026-12-06 条。设置 `DSH_CHEM_TOOLS=always` 可显式回到「全部常驻」。
 
 ## 目录
 
