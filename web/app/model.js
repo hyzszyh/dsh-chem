@@ -259,6 +259,37 @@ export function removeBonds(doc, ids) {
   doc.bonds = doc.bonds.filter((b) => !set.has(b.id))
 }
 
+// 删键后顺手清掉因此变成孤儿的碳。
+//
+// 为什么只清碳、且只在一根 C–C 键被删时清：删掉 C–C 键后剩下的两个裸碳没有任何化学
+// 意义，用户还得再点两次把它们删掉（2026-12-11 反馈）。杂原子不在此列 —— 孤立的
+// O / Cl 可能是用户故意留下的片段（盐、配体），替他删就是越权。带电荷或显式氢数的
+// 碳也不动：那两种都是用户明确设过的信息，删掉会丢数据。
+//
+// 返回被清掉的原子 id，调用方据此收拾选中集。
+export function removeBondAndOrphanCarbons(doc, ids) {
+  const set = new Set(ids)
+  const doomed = doc.bonds.filter((b) => set.has(b.id))
+  const map = atomMap(doc)
+  const ends = []
+  for (const bond of doomed) {
+    const a = map.get(bond.a); const b = map.get(bond.b)
+    if (!a || !b) continue
+    if (a.el !== 'C' || b.el !== 'C') continue
+    ends.push(a, b)
+  }
+  doc.bonds = doc.bonds.filter((b) => !set.has(b.id))
+  const drop = []
+  for (const atom of ends) {
+    if ((atom.charge || 0) !== 0) continue
+    if (atom.h !== null && atom.h !== undefined) continue
+    const degree = doc.bonds.reduce((n, b) => n + (b.a === atom.id || b.b === atom.id ? 1 : 0), 0)
+    if (degree === 0 && !drop.includes(atom.id)) drop.push(atom.id)
+  }
+  if (drop.length) removeAtoms(doc, drop)
+  return drop
+}
+
 export function moveAtoms(doc, ids, dx, dy) {
   const set = new Set(ids)
   for (const a of doc.atoms) if (set.has(a.id)) { a.x += dx; a.y += dy }

@@ -3,7 +3,7 @@
 
 import {
   addAtom, addBond, addRing, canBond, cloneDoc, findAtomNear, placementAngle,
-  removeAtoms, removeBonds, snapDir, SNAP,
+  removeAtoms, removeBondAndOrphanCarbons, snapDir, SNAP,
 } from './model.js'
 import { hitTest, toScreen, toWorld } from './render.js'
 import { RINGS, ringGeometry } from './data.js'
@@ -133,7 +133,7 @@ export function initTools(S, hooks) {
     if (!hit) return
     hooks.begin()
     if (hit.kind === 'atom') removeAtoms(doc(), [hit.id])
-    else if (hit.kind === 'bond') removeBonds(doc(), [hit.id])
+    else if (hit.kind === 'bond') removeBondAndOrphanCarbons(doc(), [hit.id])
     else if (hit.kind === 'text') doc().texts = doc().texts.filter((t) => t.id !== hit.id)
     hooks.end('删除')
   }
@@ -142,7 +142,7 @@ export function initTools(S, hooks) {
     if (!S.sel.size && !S.selBonds.size) return false
     hooks.begin()
     removeAtoms(doc(), Array.from(S.sel))
-    removeBonds(doc(), Array.from(S.selBonds))
+    if (S.selBonds.size) removeBondAndOrphanCarbons(doc(), Array.from(S.selBonds))
     S.sel.clear(); S.selBonds.clear()
     hooks.end('删除')
     return true

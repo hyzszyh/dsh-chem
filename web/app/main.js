@@ -866,7 +866,10 @@ function setBond(choice) {
 
 function deleteBond(bondId) {
   begin()
-  M.removeBonds(S.doc, [bondId])
+  // 删 C–C 键时顺手清掉因此变成孤儿的碳：裸碳没有意义，留着还要再点两次。
+  // 杂原子、带电或设过氢数的碳都不动（规则写在 model.removeBondAndOrphanCarbons）。
+  const dropped = M.removeBondAndOrphanCarbons(S.doc, [bondId])
+  for (const id of dropped) S.sel.delete(id)
   end('删键')
 }
 
