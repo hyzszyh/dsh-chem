@@ -523,3 +523,48 @@ Cl / Br / I 全被挡住（用户附图）。
 - 另测 16 条稠环/杂环/桥环（萘-2-醇、双环[2.2.1]庚烷-2-醇、哌啶、吗啉、咪唑、
   1,4-二氧杂环己烷等）全部通过；联苯因 openclatura 不给结构化字段，中文不可用（已注明）。
 - `py_compile` 全部模块通过。
+
+## 2026-12-14 · 升到 DSH 0.3.0-rc.1/rc.2（0.4.0 → 0.5.0）
+
+宿主从 0.2.x 升到 0.3.0-rc.2 后，`dsh-chem@0.4.0` 被按 `incompatible-version` 整包跳过
+（`requirements {"@deepseek-ai/dsh":"^0.2.0-rc.2"}`），17 个工具与右栏面板全部消失。本轮把它拉回 0.3.x。
+
+**改了哪几处**
+
+| 文件 | 改动 | 为什么 |
+|---|---|---|
+| `package.json` | 版本 0.4.0 → 0.5.0；新增 `engines.dsh: "^0.3.0-rc.1"`；peer 两条同步到 `^0.3.0-rc.1`；`dsh.compatibility.dshReleases` 换成 0.3.0-rc.1 / rc.2 | 0.3.0 的兼容门禁**只读** `engines.dsh`（存在时 peer 被忽略）。`^0.3.0-rc.1` 同时接受 rc.1、rc.2 与后续 0.3.x。`dshReleases` 在 0.3.0-rc.2 的 asar 里 0 命中，已不是门禁，只作人读记录 |
+| `lib/index.js` | 去掉 `import { createGate }`、`{ when: whenVisible }`、`agentOf/agentOfExec/whenVisible`、`gate` 返回值；`chem_tools` 改为目录（`list`）+ 幂等确认（`enable`，回 `resident:true`） | `register(tool, { when })` 在 0.2.3-alpha.2 被移除；替代品 `AgentToolRegistry` 在 0.3.0-rc.2 只以 `export type` 出现，插件无法构造，宿主也没有给第三方的按 Agent 隐藏工具接口 |
+| `lib/tools-gate.js` | 删除 | 唯一使用方是上面的 `when` 通路，删掉避免死代码 |
+| `lib/client.js` | 页签正文槽位不再传自定义 `inject: (sessionId) => ({sessionId})` | 0.3 的 `sidebar.right.pane.tab` 是 `scope:'session'`，`sessionId` 由 standard props 直接给；槽位声明的 `inject` 形如 `SidebarRightTabInjected`（hooks），自己写的函数式 inject 已不对口。`Panel` 本就优先读 standard props |
+| `README.md` | 「按需开启」段改成「工具常驻」+ 新增「兼容性」小节 | 原段落的开关在 0.3 里不存在了，不能再教人先开闸 |
+| `~/.dsh/skills/chem-draw-tool/SKILL.md` | 去掉「先开闸」、工具数 16 → 17 | 同上，技能里的口径要和插件一致 |
+
+**没动的**：17 个工具的参数与描述、Python 引擎、面板前端（web/）、桥（sidebar-bridge.js）、
+本轮只做兼容性最小改动。
+
+**验证**
+- 探针 profile（`profiles/_chemprobe` = 出厂 web 模板 + `link:` 本目录，DSH 0.3.0-rc.2）：
+  `dsh --profile _chemprobe --dump-config` 组出 `# == dsh-chem` 行，无 `skipping profile bundle`；
+  启动宿主后 stdout 只有一行 URL、stderr 为空；
+  `GET 127.0.0.1:37373/health` → `{"ok":true,"plugin":"dsh-chem","caps":["qchem-cors"]}`，
+  说明 `apply()` 跑到桥监听这一段，import 与工具注册都没抛。
+- 反向对照（同一探针，把 `engines.dsh` 临时写回 `^0.2.0-rc.2`）：
+  `dsh: skipping profile bundle "dsh-chem": ... requirements {"engines.dsh":"^0.2.0-rc.2"}`；
+  改回 `^0.3.0-rc.1` 后恢复。**这条证明门禁读的就是 `engines.dsh`**。
+- 离线契约测试（假 ctx + 插件自带的 dsh-tools stub，`node scratch/contract.mjs`）：
+  注册 18 个工具（17 + `chem_tools`），每个 `parameters` 都是「参数名 → 值 schema」且带 `type`
+  （写成原始 JSON Schema 会在 defineTool 里抛 JsonSchemaError，2026-11-21 踩过）；
+  源码里 `{ when:` 与 `tools-gate` 均 0 命中；`chem_tools(list)` 列出 17 条，`enable` 回 `resident:true`；
+  `runtime.ready=true`，桥绑 37373。
+- `node --check lib/index.js` / `lib/client.js` 均为 0。
+
+**未验证（需要重启桌面宿主）**
+- 桌面 profile 里的 `dsh-chem` 是否已恢复 active：宿主只在启动时读接线，同一进程里的
+  `plugin_manager` 重挂对本次改动无效，必须重启 DeepSeek Harness。
+- 右栏「化学绘图」页签正文是否渲染：客户端 bundle 在页面加载时拼接，要在重启后的宿主里
+  重载页面，看 `%LOCALAPPDATA%\dsh-chem\logs\panel.log` 的五步（inject/type/pane/qchem/settings）。
+- 去掉自定义 `inject` 之后，「发送到对话」在多会话同时打开时是否还能拿到正确 sessionId
+  （面板读 `props.sessionId`，但 standard props 真给了什么，要真机点一次才知道）。
+
+**回滚**：`git revert` 这一笔即可回到 0.4.0；0.4.0 只适用于 DSH 0.2.x。

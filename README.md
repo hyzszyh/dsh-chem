@@ -46,6 +46,12 @@ dsh plugin --profile desktop add link:<本目录绝对路径>
 
 接线在 DSH 启动时读取，完成后重启 DSH。面板资源通过本地服务加载，不使用打包步骤。
 
+### 兼容性
+
+0.5.0 面向 DSH 0.3.0-rc.1 与 0.3.0-rc.2：`package.json` 用 `engines.dsh: "^0.3.0-rc.1"` 声明版本区间（宿主存在 `engines.dsh` 时以它为准，忽略 peer 范围），`dsh.compatibility.dshReleases` 只是给人看的实测记录。低于 0.3.0 的宿主会拒绝加载本版本，因为工具注册改用 0.3.x 的接口；需要留在 0.2.x 请用 0.4.0。
+
+主要变化：移除 `register(definition, { when })`（0.2.3-alpha.2 起已删除，17 个工具改为常驻）；面板页签不再自带 `inject`，会话标识改读槽位 standard props 提供的 `sessionId`。
+
 ### 2. 安装 Python 依赖
 
 ```bat
@@ -152,17 +158,17 @@ chem_name(action="check", name="2-methylpentane", smiles="CCC(C)CC")
 
 前 16 个工具由 `engine/bin/chem.py` 执行。`chem_workspace` 直接读写 `%LOCALAPPDATA%\dsh-chem\editor\canvas.json`，仅在 SMILES 与二维坐标转换时调用引擎。
 
-### 按需开启
+### 工具常驻（0.5.0 起）
 
-17 个化学工具的完整定义约占 3.4k token。为避免不涉及化学的会话也加载这些定义，可先用 `chem_tools` 开启：
+17 个化学工具的完整定义约占 3.4k token，随每个请求注入工具面。
 
-```text
-chem_tools(action="enable")
-```
+0.2.x 时代曾尝试用 `register(definition, { when })` 做成「先调 `chem_tools` 开闸、其余工具按需出现」，但该 API 在 DSH 0.2.3-alpha.2 被移除（`docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots`），替代品 `AgentToolRegistry` 只以 `type` 导出、插件无法自行构造，宿主也没有给第三方插件「按 Agent 隐藏工具」的公开接口。因此 0.5.0 起**全部工具常驻**：
 
-开启后，其余工具在后续模型步骤中可用，本会话不再自动关闭。`chem_tools(action="list")` 只查看目录。
+- 直接调用 `chem_*` 即可，不需要先开闸；
+- `chem_tools(action="list")` 仍然给出 17 个工具的名字与一句话用途；
+- `chem_tools(action="enable")` 保留为幂等确认，旧提示词与技能里「先开闸」的写法不会报错。
 
-**已知限制**：在 DSH 0.2.2-rc.5 上实测，宿主未求值工具可见性条件，17 个工具仍随请求注入，`chem_tools` 的开关不起作用。诊断过程见 `PATCH.md` 2026-12-06 条。设置 `DSH_CHEM_TOOLS=always` 可显式回到「全部常驻」。
+要按会话省 token，请在 agent 预设里做工具过滤，而不是指望插件侧开关。
 
 ## 目录
 
